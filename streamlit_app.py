@@ -843,7 +843,7 @@ rows_by_id = {int(r["id"]): r for _, r in site_df.iterrows()}
 
 def label(i: int) -> str:
     r = rows_by_id[i]
-        where = " - ".join(x for x in [r["building"], r["floor"]] if x)
+    where = " - ".join(x for x in [r["building"], r["floor"]] if x)
     return f"{r['post']} - {r['name']}  -  {t('room')} {r['room']}" + (f"  -  {where}" if where else "")
 
 
