@@ -843,4 +843,57 @@ rows_by_id = {int(r["id"]): r for _, r in site_df.iterrows()}
 
 def label(i: int) -> str:
     r = rows_by_id[i]
-    where = "
+        where = " - ".join(x for x in [r["building"], r["floor"]] if x)
+    return f"{r['post']} - {r['name']}  -  {t('room')} {r['room']}" + (f"  -  {where}" if where else "")
+
+
+dest_key = f"dest_{slug}_{bld}"
+if st.session_state.get(dest_key) not in ids:
+    st.session_state.pop(dest_key, None)
+
+
+def pick(i: int):
+    st.session_state[dest_key] = i
+
+
+# One box: type a name, post or room number -> matching places appear instantly (like Maps autocomplete)
+sel = st.selectbox("Search", ids, index=None, key=dest_key, format_func=label,
+                   placeholder=t("placeholder"), label_visibility="collapsed")
+
+if sel is None:
+    st.caption(t("browse"))
+    multi = site_df["building"].nunique() > 1
+    for b, g in site_df.groupby("building", sort=True):
+        with st.expander(f"{kind['building_label']}: {b or '-'}  ({len(g)})", expanded=not multi):
+            for _, r in g.iterrows():
+                st.button(f"{r['room']} - {r['post']} - {r['name']}", key=f"b{int(r['id'])}",
+                          on_click=pick, args=(int(r["id"]),), use_container_width=True)
+else:
+    row = rows_by_id[sel]
+    direction = row[{"en": "direction_en", "mr": "direction_mr", "hi": "direction_hi"}[lang]] or row["direction_en"]
+    st.markdown(f"""
+    <div class="card">
+      <span class="badge">{esc(row['floor'])} | {esc(kind['building_label'])}: {esc(row['building'])}</span>
+      <div class="room">{esc(t('room'))} {esc(row['room'])}</div>
+      <div class="who">{esc(row['post'])} - {esc(row['name'])}</div>
+    </div>""", unsafe_allow_html=True)
+
+    st.markdown(f"**{t('route')}**")
+    st.markdown(f"1. {t('reach_gate', g=gate)}")
+    st.link_button(t("directions"), directions_url(map_url, site["name"], gate), use_container_width=True)
+    steps = [t("step1", b=row["building"], g=gate), t("step2", f=row["floor"]), direction]
+    st.markdown("\n".join(f"{n}. {x}" for n, x in enumerate([x for x in steps if x.strip()], start=2)))
+    st.success(t("arrive", r=row["room"]))
+    st.link_button(t("maps"), map_url, use_container_width=True)
+
+    f1, f2 = st.columns(2)
+    if f1.button(t("easy"), key="fb_easy", use_container_width=True):
+        add_feedback(slug, row["room"], True)
+        st.toast(t("thanks"))
+    if f2.button(t("hard"), key="fb_hard", use_container_width=True):
+        add_feedback(slug, row["room"], False)
+        st.toast(t("thanks"))
+
+st.divider()
+st.markdown(t("how"))
+st.caption(f"{site['name']}" + (f" | {site['code_no']}" if site["code_no"] else ""))
