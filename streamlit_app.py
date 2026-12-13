@@ -415,4 +415,432 @@ SHEET_CONFIG = {
     "room": st.column_config.TextColumn("Room *", width="small"),
     "direction_en": st.column_config.TextColumn("Direction (EN)", width="large"),
     "direction_mr": st.column_config.TextColumn("Direction (MR)", width="large"),
-    "direction_hi": st.column_config.TextColum
+    "direction_hi": st.column_config.TextColumn("Direction (HI)", width="large"),
+}
+
+
+def commit(site: str, clean: pd.DataFrame):
+    save_setting(f"undo_{site}", load_entries(site)[SHEET_COLS].to_csv(index=False))
+    replace_entries(site, clean)
+    st.session_state.sheet_ver = st.session_state.get("sheet_ver", 0) + 1
+
+
+def undo_last(site: str) -> bool:
+    prev = load_settings().get(f"undo_{site}")
+    if prev is None:
+        return False
+    raw = pd.read_csv(io.StringIO(prev), dtype=str).fillna("")
+    clean, _ = clean_and_validate(raw)
+    commit(site, clean)
+    return True
+
+
+def read_upload(up) -> pd.DataFrame:
+    if up.name.lower().endswith((".xlsx", ".xls")):
+        raw = pd.read_excel(up, dtype=str)
+    else:
+        raw = pd.read_csv(io.BytesIO(up.getvalue()), dtype=str)
+    raw.columns = [str(c).strip().lower() for c in raw.columns]
+    return raw.rename(columns=LEGACY_RENAME)
+
+
+def show_errors(errors):
+    for e in errors[:8]:
+        st.error(e)
+    if len(errors) > 8:
+        st.caption(f"...and {len(errors) - 8} more.")
+
+
+def sheet_editor(site: dict):
+    slug = site["slug"]
+    full = load_entries(slug).fillna("").copy()
+    ver = st.session_state.setdefault("sheet_ver", 0)
+
+    m1, m2 = st.columns(2)
+    m1.metric("Entries in this site", len(full))
+    m2.metric("Buildings", full["building"].replace("", pd.NA).nunique())
+
+    text_f = st.text_input("🔎 Filter rows", placeholder="Type a name, post, room or building...",
+                           key=f"sheet_search_{slug}")
+    view = search(full, text_f) if text_f.strip() else full
+    view = view.reset_index(drop=True)
+
+    toolbar = st.container()
+
+    edited = st.data_editor(
+        view, key=f"sheet_{slug}_{ver}_{text_f}", num_rows="dynamic", use_container_width=True,
+        height=520, hide_index=True, column_order=SHEET_COLS, column_config=SHEET_CONFIG,
+    )
+    st.caption("Click a cell to edit · Add rows with **+** at the bottom · Tick the box at the left of a row "
+               "and press **Delete** (or the 🗑 icon) to remove it · Click a header to sort · "
+               "You can **copy cells from Excel / Google Sheets and paste** here · Save before changing the filter.")
+
+    base = view[SHEET_COLS].fillna("").astype(str).reset_index(drop=True)
+    now = edited[SHEET_COLS].fillna("").astype(str).reset_index(drop=True)
+    dirty = not base.equals(now)
+
+    with toolbar:
+        b1, b2, b3, b4 = st.columns([1.4, 1.4, 1.4, 2])
+        save = b1.button("💾 Save changes", type="primary", disabled=not dirty,
+                         use_container_width=True, key=f"save_{slug}")
+        if b2.button("↺ Discard edits", disabled=not dirty, use_container_width=True, key=f"disc_{slug}"):
+            st.session_state.sheet_ver = ver + 1
+            st.rerun()
+        has_undo = load_settings().get(f"undo_{slug}") is not None
+        if b3.button("↩️ Undo last save", disabled=not has_undo, use_container_width=True, key=f"undo_{slug}"):
+            undo_last(slug)
+            st.toast("Previous version restored")
+            st.rerun()
+        b4.markdown("🟠 **Unsaved changes**" if dirty else "🟢 All changes saved")
+
+    if save:
+        keep = full[~full["id"].isin(view["id"])]
+        clean, errors = clean_and_validate(pd.concat([keep[SHEET_COLS], edited[SHEET_COLS]], ignore_index=True))
+        if errors:
+            show_errors(errors)
+        else:
+            commit(slug, clean)
+            st.toast("Saved ✅")
+            st.rerun()
+
+    if view.empty:
+        st.info("No rows yet. Use the **+** at the bottom of the table, the Quick add form, or import a file.")
+
+    with st.expander("➕ Quick add (form)"):
+        st.caption("Save any grid edits first - adding an entry reloads the sheet.")
+        with st.form(f"quick_add_{slug}", clear_on_submit=True):
+            a1, a2, a3 = st.columns(3)
+            q_post, q_name, q_room = a1.text_input("Post *"), a2.text_input("Name *"), a3.text_input("Room *")
+            c1, c2 = st.columns(2)
+            q_building = c1.text_input("Building / Ward / Block")
+            q_floor = c2.text_input("Floor")
+            d1, d2, d3 = st.columns(3)
+            q_en, q_mr, q_hi = d1.text_input("Direction (EN)"), d2.text_input("Direction (MR)"), d3.text_input("Direction (HI)")
+            if st.form_submit_button("Add entry", type="primary"):
+                new = pd.DataFrame([{"post": q_post, "name": q_name, "building": q_building, "floor": q_floor,
+                                     "room": q_room, "direction_en": q_en, "direction_mr": q_mr, "direction_hi": q_hi}])
+                clean, errors = clean_and_validate(pd.concat([full[SHEET_COLS], new], ignore_index=True))
+                if errors:
+                    show_errors(errors)
+                else:
+                    commit(slug, clean)
+                    st.toast("Entry added ✅")
+                    st.rerun()
+
+    with st.expander("📥 Import / Export"):
+        e1, e2, e3 = st.columns(3)
+        e1.download_button("⬇️ CSV", full[SHEET_COLS].to_csv(index=False).encode("utf-8"),
+                           f"{slug}_data.csv", "text/csv", use_container_width=True)
+        try:
+            buf = io.BytesIO()
+            full[SHEET_COLS].to_excel(buf, index=False, sheet_name="WayFinder")
+            e2.download_button("⬇️ Excel (.xlsx)", buf.getvalue(), f"{slug}_data.xlsx",
+                               "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                               use_container_width=True)
+        except ImportError:
+            e2.caption("Install openpyxl for .xlsx export")
+        e3.download_button("⬇️ Blank template", pd.DataFrame(columns=SHEET_COLS).to_csv(index=False).encode("utf-8"),
+                           "wayfinder_template.csv", "text/csv", use_container_width=True)
+        up = st.file_uploader("Import from Excel or CSV (old backups work too)", type=["csv", "xlsx"],
+                              key=f"up_{slug}")
+        mode = st.radio("Import mode", ["Add to existing data", "Replace all data of this site"],
+                        horizontal=True, key=f"mode_{slug}")
+        if up is not None and st.button("Import now", key=f"imp_{slug}"):
+            try:
+                raw = read_upload(up).reindex(columns=SHEET_COLS)
+                base_df = full[SHEET_COLS] if mode.startswith("Add") else pd.DataFrame(columns=SHEET_COLS)
+                clean, errors = clean_and_validate(pd.concat([base_df, raw], ignore_index=True))
+                if errors:
+                    show_errors(errors)
+                else:
+                    commit(slug, clean)
+                    st.toast(f"Imported {len(raw)} rows ✅")
+                    st.rerun()
+            except Exception as exc:
+                st.error(f"Could not read file: {exc}")
+
+    with st.expander("⚠️ Danger zone"):
+        confirm = st.checkbox("I understand this deletes ALL entries of this site (one undo is available)",
+                              key=f"delconf_{slug}")
+        if st.button("🗑️ Delete all entries of this site", disabled=not confirm, key=f"delall_{slug}"):
+            commit(slug, pd.DataFrame(columns=SHEET_COLS))
+            st.rerun()
+
+
+# ======================================================================
+# ADMIN: SITES & QR
+# ======================================================================
+def sites_tab():
+    st.caption("Create one site per college / hospital / office. Each site gets its own link and QR code. "
+               "A QR can also be limited to a single building.")
+    saved_base = load_settings().get("base_url", "")
+    with st.form("base_form"):
+        base_in = st.text_input("Your app's public URL (written inside every QR code)",
+                                value=saved_base or guess_base_url())
+        if st.form_submit_button("Save URL"):
+            if not base_in.strip().startswith(("https://", "http://")):
+                st.error("URL must start with https://")
+            else:
+                save_setting("base_url", base_in.strip().rstrip("/"))
+                st.rerun()
+    if not saved_base:
+        st.warning("Save your real app URL above BEFORE printing any QR code.")
+    base = get_base_url()
+    have_qr = qr_available()
+    if not have_qr:
+        st.warning("Install `qrcode[pil]` (see SETUP.md) to generate QR images. Links still work.")
+
+    # ---- add new site ----
+    with st.expander("➕ Add a new college / hospital / office", expanded=not list_sites()):
+        with st.form("new_site", clear_on_submit=True):
+            n1, n2 = st.columns([2, 1])
+            name = n1.text_input("Name *", placeholder="ABC College of Engineering")
+            kind = n2.selectbox("Type", list(KINDS), format_func=lambda k: KINDS[k]["label"])
+            slug_in = st.text_input("Link name (letters, numbers, dashes) - leave empty to auto-create",
+                                    placeholder="abc-college")
+            g1, g2 = st.columns(2)
+            gate = g1.text_input("Gate name", value="Main Gate")
+            code_no = g2.text_input("Code no (optional)")
+            tagline = st.text_input("Tagline (optional)", value="Indoor + Outdoor Navigation")
+            map_url = st.text_input("Google Maps link of the main gate")
+            if st.form_submit_button("Create site", type="primary"):
+                slug = slugify(slug_in) if slug_in.strip() else slugify(name)
+                if not name.strip():
+                    st.error("Name is required.")
+                elif not SLUG_RE.match(slug):
+                    st.error("Link name must be 3-40 characters: a-z, 0-9 and dashes. Please type one.")
+                elif get_site(slug):
+                    st.error(f"'{slug}' already exists. Choose another link name.")
+                elif map_url.strip() and not map_url.strip().startswith(("https://", "http://")):
+                    st.error("Maps link must start with https://")
+                else:
+                    upsert_site(slug, name.strip(), kind, tagline.strip(), gate.strip(), map_url.strip(), code_no.strip())
+                    st.toast("Site created ✅")
+                    st.rerun()
+
+    sites = list_sites()
+    if not sites:
+        st.info("No sites yet. Add your first one above.")
+        return
+
+    counts = {r["site"]: r["n"] for r in q_all("SELECT site, COUNT(*) AS n FROM entries GROUP BY site")}
+
+    # ---- one ZIP with every QR ----
+    if have_qr:
+        z1, z2 = st.columns([1, 2])
+        if z1.button("📦 Prepare ZIP of all QR codes"):
+            st.session_state.qr_zip = build_zip(base)
+        if st.session_state.get("qr_zip"):
+            z2.download_button("⬇️ Download all QR codes (ZIP)", st.session_state.qr_zip,
+                               "wayfinder_qr_codes.zip", "application/zip")
+    st.divider()
+
+    for s in sites:
+        slug = s["slug"]
+        mark = "🟢" if s["active"] else "⚪ inactive"
+        with st.expander(f"{mark}  {s['name']}  ·  {KINDS.get(s['kind'], KINDS['campus'])['label']}  ·  {counts.get(slug, 0)} entries"):
+            link = site_link(base, slug)
+            c1, c2 = st.columns([1, 2])
+            with c2:
+                st.markdown("**Site link**")
+                st.code(link, language=None)
+                st.link_button("Open public page", link)
+                st.caption("The link name cannot be changed (it is printed in the QR). Everything else can.")
+            if have_qr:
+                png = make_qr(link, s["name"])
+                c1.image(png, use_container_width=True)
+                c1.download_button("⬇️ Download QR", png, f"{slug}.png", "image/png", key=f"dl_{slug}",
+                                   use_container_width=True)
+
+            blds = buildings_of(slug)
+            if blds:
+                if st.toggle(f"Building-wise QR codes ({len(blds)})", key=f"tg_{slug}",
+                             help="A building QR opens ONLY that building's rooms."):
+                    for i, b in enumerate(blds):
+                        bl = site_link(base, slug, b)
+                        r1, r2 = st.columns([1, 3])
+                        with r2:
+                            st.markdown(f"**{esc(b)}**")
+                            st.code(bl, language=None)
+                        if have_qr:
+                            bp = make_qr(bl, f"{s['name']} - {b}")
+                            r1.image(bp, use_container_width=True)
+                            r1.download_button("⬇️ PNG", bp, f"{slug}_{slugify(b) or i + 1}.png", "image/png",
+                                               key=f"dlb_{slug}_{i}", use_container_width=True)
+            else:
+                st.caption("Add rooms with a Building value in the Data sheet to get building-wise QR codes.")
+
+            st.markdown("**Edit site**")
+            with st.form(f"edit_{slug}"):
+                e1, e2 = st.columns([2, 1])
+                e_name = e1.text_input("Name", value=s["name"])
+                kinds = list(KINDS)
+                e_kind = e2.selectbox("Type", kinds, index=kinds.index(s["kind"]) if s["kind"] in kinds else 0,
+                                      format_func=lambda k: KINDS[k]["label"])
+                e_tag = st.text_input("Tagline", value=s["tagline"] or "")
+                f1, f2 = st.columns(2)
+                e_gate = f1.text_input("Gate name", value=s["gate"] or "")
+                e_code = f2.text_input("Code no", value=s["code_no"] or "")
+                e_map = st.text_input("Google Maps link", value=s["map_url"] or "")
+                e_active = st.checkbox("Active (QR works)", value=bool(s["active"]))
+                if st.form_submit_button("Save site", type="primary"):
+                    if not e_name.strip():
+                        st.error("Name is required.")
+                    elif e_map.strip() and not e_map.strip().startswith(("https://", "http://")):
+                        st.error("Maps link must start with https://")
+                    else:
+                        upsert_site(slug, e_name.strip(), e_kind, e_tag.strip(), e_gate.strip(),
+                                    e_map.strip(), e_code.strip(), e_active)
+                        st.toast("Saved ✅")
+                        st.rerun()
+
+            ok = st.checkbox(f"Delete '{s['name']}' and ALL its data permanently", key=f"delsite_ok_{slug}")
+            if st.button("🗑️ Delete site", disabled=not ok, key=f"delsite_{slug}"):
+                delete_site(slug)
+                st.rerun()
+
+
+def stats_tab():
+    sites = list_sites()
+    if not sites:
+        st.info("No data yet.")
+        return
+    visits = {r["site"]: r for r in q_all(
+        "SELECT site, COUNT(*) AS total, SUM(ts >= datetime('now','-7 days')) AS week FROM visits GROUP BY site")}
+    fb = {r["site"]: r for r in q_all(
+        "SELECT site, SUM(easy) AS easy, SUM(1-easy) AS hard FROM feedback GROUP BY site")}
+    counts = {r["site"]: r["n"] for r in q_all("SELECT site, COUNT(*) AS n FROM entries GROUP BY site")}
+    rows = []
+    for s in sites:
+        v, f = visits.get(s["slug"], {}), fb.get(s["slug"], {})
+        rows.append({"Site": s["name"], "Entries": counts.get(s["slug"], 0),
+                     "Scans (total)": v.get("total", 0), "Scans (7 days)": v.get("week") or 0,
+                     "Easy": f.get("easy") or 0, "Difficult": f.get("hard") or 0})
+    st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+
+    pick = st.selectbox("Most 'difficult' destinations for", [s["slug"] for s in sites],
+                        format_func=lambda x: next(s["name"] for s in sites if s["slug"] == x))
+    hard = q_df("SELECT room AS Room, COUNT(*) AS Reports FROM feedback WHERE site=? AND easy=0 "
+                "GROUP BY room ORDER BY Reports DESC LIMIT 10", (pick,))
+    if hard.empty:
+        st.caption("No 'difficult' reports yet.")
+    else:
+        st.table(hard)
+
+
+def data_tab():
+    sites = list_sites()
+    if not sites:
+        st.info("Create a site first (Sites & QR tab).")
+        return
+    slugs = [s["slug"] for s in sites]
+    pick = st.selectbox("Edit data of", slugs, key="sheet_site",
+                        format_func=lambda x: next(s["name"] for s in sites if s["slug"] == x))
+    sheet_editor(next(s for s in sites if s["slug"] == pick))
+
+
+def admin_panel():  # sidebar: login + view switch
+    st.subheader("🔐 Admin")
+    expected = st.secrets.get("ADMIN_PWD", "")
+    if not expected:
+        st.warning("Admin is disabled. Add ADMIN_PWD to .streamlit/secrets.toml.")
+        return
+    if not st.session_state.get("is_admin"):
+        pwd = st.text_input("Password", type="password")
+        if pwd:
+            if hmac.compare_digest(pwd.encode(), str(expected).encode()):
+                st.session_state.is_admin = True
+                st.session_state.view = "Admin workspace"
+                st.rerun()
+            else:
+                st.error("Wrong password")
+        return
+    if st.button("Log out"):
+        st.session_state.is_admin = False
+        st.rerun()
+    st.radio("Open", ["Admin workspace", "Public page"], key="view")
+
+
+def admin_workspace():
+    tab_sites, tab_data, tab_stats = st.tabs(["🏢 Sites & QR", "📊 Data sheet", "📈 Stats"])
+    with tab_sites:
+        sites_tab()
+    with tab_data:
+        data_tab()
+    with tab_stats:
+        stats_tab()
+
+
+# Visitors never see any menu or login. Admin opens:  https://your-app/?admin=1
+show_admin = st.query_params.get("admin") == "1" or bool(st.session_state.get("is_admin"))
+if show_admin:
+    with st.sidebar:
+        st.header("⚙️ Menu")
+        admin_panel()
+else:
+    st.markdown("""<style>
+    [data-testid="stSidebar"], [data-testid="collapsedControl"],
+    [data-testid="stSidebarCollapsedControl"] {display:none !important;}
+    </style>""", unsafe_allow_html=True)
+
+if st.session_state.get("is_admin") and st.session_state.get("view") == "Admin workspace":
+    st.title("🛠️ Admin workspace")
+    admin_workspace()
+    st.stop()
+
+# ======================================================================
+# PUBLIC PAGE  (opens only for the site / building in the scanned QR)
+# ======================================================================
+choice = st.radio("Language", list(LANGS), horizontal=True, label_visibility="collapsed", key="lang_choice")
+st.session_state.lang_code = LANGS[choice]
+lang = st.session_state.lang_code
+
+qp = st.query_params
+slug = (qp.get("site") or qp.get("place") or "").strip().lower()  # "place" = old links
+bld = (qp.get("b") or "").strip()
+site = get_site(slug) if slug else None
+
+if site is None:  # no / unknown QR: show nothing about other sites
+    st.markdown('<div class="big-title">📍 WayFinder</div>', unsafe_allow_html=True)
+    st.info(t("landing"))
+    st.stop()
+
+if not site["active"]:
+    st.markdown(f'<div class="big-title">📍 {esc(site["name"])}</div>', unsafe_allow_html=True)
+    st.warning(t("unavailable"))
+    st.stop()
+
+if not st.session_state.get("is_admin") and not st.session_state.get("visit_logged"):
+    log_visit(slug, bld)
+    st.session_state.visit_logged = True
+
+kind = KINDS.get(site["kind"], KINDS["campus"])
+map_url = safe_url(site["map_url"], kind["default_map"])
+gate = site["gate"] or "Main Gate"
+
+st.markdown(f'<div class="big-title">📍 {esc(site["name"])}</div>', unsafe_allow_html=True)
+sub = " | ".join(x for x in [site["tagline"], site["code_no"]] if x)
+if sub:
+    st.markdown(f'<div class="big-sub">{esc(sub)}</div>', unsafe_allow_html=True)
+st.markdown(f'<div class="hero"><b>{esc(t("hero"))}</b></div>', unsafe_allow_html=True)
+n_easy = easy_count(slug)
+if n_easy:
+    st.caption(f"👍 {t('reached', n=n_easy)}")
+
+st.subheader(f"🔍 {t('search')} {kind['person_label']}")
+
+site_df = load_entries(slug).fillna("").reset_index(drop=True)
+if bld:  # building QR -> only that building
+    site_df = site_df[site_df["building"].str.lower() == bld.lower()].reset_index(drop=True)
+
+if site_df.empty:
+    st.info(t("none"))
+    st.stop()
+
+ids = [int(i) for i in site_df["id"]]
+rows_by_id = {int(r["id"]): r for _, r in site_df.iterrows()}
+
+
+def label(i: int) -> str:
+    r = rows_by_id[i]
+    where = "
