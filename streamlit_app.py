@@ -471,8 +471,7 @@ st.write(f"**Found {len(filtered)} locations**")
 if query and len(filtered) == 0:
     st.info("Koi nahi mila. Text mita ke dobara likho.")
 
-# # ---------- CARDS ----------
-# Indoor Navigation ke liye - Kaunsa Card khula hai, ye yaad rakhne ke liye
+# ---------- CARDS - NEW STYLE INDOOR NAV ----------
 if "open_nav" not in st.session_state:
     st.session_state.open_nav = None
 
@@ -501,70 +500,75 @@ for idx, row in filtered.iterrows():
     </div>
     """, unsafe_allow_html=True)
 
-    # --- 4 Buttons - Easy / Hard / Maps / Indoor Navigation ---
     c1, c2, c3, c4 = st.columns(4)
     with c1:
         if st.button("✅ Easy", key=f"easy_{idx}"):
             st.session_state.settings["easy"] = st.session_state.settings.get("easy",12) + 1
-            save_settings()
-            st.rerun()
+            save_settings(); st.rerun()
     with c2:
         if st.button("😕 Hard", key=f"hard_{idx}"):
             st.session_state.settings["hard"] = st.session_state.settings.get("hard",1) + 1
-            save_settings()
-            st.rerun()
+            save_settings(); st.rerun()
     with c3:
         if map_link:
             st.link_button("🗺️ Maps", map_link)
     with c4:
-        # Indoor Navigation Button - Har Card ke Neeche
         if st.button("🧭 Indoor Nav", key=f"nav_{idx}"):
-            # Agar wahi Card dobara daba toh band karo, nahi toh kholo
             if st.session_state.open_nav == idx:
                 st.session_state.open_nav = None
             else:
                 st.session_state.open_nav = idx
             st.rerun()
 
-    # --- Indoor Navigation Panel - Button dabane pe khulega ---
+    # ===== NEW STYLE - TIMELINE + VISUAL MAP =====
     if st.session_state.open_nav == idx:
         building = str(row.get('building',''))
         floor = str(row.get('floor','')).lower()
         room_no = str(row.get('room no',''))
         person = str(row.get('names',''))
+        gate = S.get('gate_name','Main Gate')
 
-        # Floor ke hisab se Steps banao
-        if "ground" in floor or "0" in floor:
-            step2 = t("➡️ Step 2: Ground Floor pe hi raho, Lift / Stairs ki zaroorat nahi.", "➡️ Step 2: Ground Floor वरच रहा, Lift / जिना नको.", "➡️ Step 2: Ground Floor पर ही रहो, Lift / सीढ़ी की जरूरत नहीं.")
-            step3 = t("➡️ Step 3: Seedha chalte raho, Board dekho.", "➡️ Step 3: सरळ चालत रहा, Board बघा.", "➡️ Step 3: सीधे चलते रहो, Board देखो.")
-        elif "1st" in floor or "1" in floor:
-            step2 = t("➡️ Step 2: Stairs / Lift se 1st Floor pe jao.", "➡️ Step 2: जिना / Lift ने 1st मजल्यावर जा.", "➡️ Step 2: सीढ़ी / Lift से 1st मंजिल पर जाओ.")
-            step3 = t("➡️ Step 3: 1st Floor pe pahunch ke Corridor me aao.", "➡️ Step 3: 1st मजल्यावर पोहोचल्यावर Corridor मध्ये या.", "➡️ Step 3: 1st मंजिल पर पहुंच के Corridor में आओ.")
-        elif "2nd" in floor or "2" in floor:
-            step2 = t("➡️ Step 2: Stairs / Lift se 2nd Floor pe jao.", "➡️ Step 2: जिना / Lift ने 2nd मजल्यावर जा.", "➡️ Step 2: सीढ़ी / Lift से 2nd मंजिल पर जाओ.")
-            step3 = t("➡️ Step 3: 2nd Floor pe pahunch ke Corridor me aao.", "➡️ Step 3: 2nd मजल्यावर पोहोचल्यावर Corridor मध्ये या.", "➡️ Step 3: 2nd मंजिल पर पहुंच के Corridor में आओ.")
+        # Floor ke hisab se Emoji + Text
+        if "ground" in floor:
+            floor_icon = "🟢"
+            floor_step = t("Ground Floor pe hi raho - No Lift Needed", "Ground Floor वरच रहा - Lift नको", "Ground Floor पर ही रहो - Lift नहीं चाहिए")
+            floor_time = "0 min"
+        elif "1st" in floor or floor.strip().startswith("1"):
+            floor_icon = "🛗"
+            floor_step = t("Lift / Stairs se 1st Floor pe jao", "Lift / जिना ने 1st मजल्यावर जा", "Lift / सीढ़ी से 1st मंजिल पर जाओ")
+            floor_time = "1 min"
         else:
-            step2 = t(f"➡️ Step 2: Stairs / Lift se {row.get('floor','')} pe jao.", f"➡️ Step 2: जिना / Lift ने {row.get('floor','')} वर जा.", f"➡️ Step 2: सीढ़ी / Lift से {row.get('floor','')} पर जाओ.")
-            step3 = t("➡️ Step 3: Floor pe pahunch ke Corridor me aao.", "➡️ Step 3: मजल्यावर पोहोचल्यावर Corridor मध्ये या.", "➡️ Step 3: मंजिल पर पहुंच के Corridor में आओ.")
+            floor_icon = "🛗"
+            floor_step = t(f"Lift / Stairs se {row.get('floor','')} pe jao", f"Lift / जिना ने {row.get('floor','')} वर जा", f"Lift / सीढ़ी से {row.get('floor','')} पर जाओ")
+            floor_time = "2 min"
 
-        with st.container():
-            st.markdown(f"""
-            <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:12px;padding:14px;margin-top:6px;margin-bottom:14px">
-            <b style="font-size:16px;color:#1e3a8a;">🧭 Indoor Navigation - {person} | Room {room_no}</b><br>
-            <span style="font-size:13px;color:#475569;">{building} | {row.get('floor','')} | From {S.get('gate_name','Main Gate')}</span>
+        # Timeline Style - Ek hi HTML me poora Route
+        st.markdown(f"""
+        <div style="background:white;border:2px solid #1e3a8a;border-radius:16px;padding:0px;overflow:hidden;margin:8px 0px 16px 0px;box-shadow:0 6px 20px rgba(30,58,138,0.15)">
+            <div style="background:linear-gradient(135deg,#1e3a8a,#2563eb);color:white;padding:14px 16px;display:flex;justify-content:space-between;align-items:center">
+                <div><b style="font-size:16px">🧭 INDOOR NAVIGATION</b><br><span style="font-size:13px;opacity:.9">{person} • Room {room_no}</span></div>
+                <div style="background:white;color:#1e3a8a;padding:6px 10px;border-radius:20px;font-size:12px;font-weight:800">⏱️ 2 MIN</div>
             </div>
-            """, unsafe_allow_html=True)
-            st.write(t(f"➡️ Step 1: {S.get('gate_name','Main Gate')} se Entry lo, Seedha {building} ki taraf jao.", f"➡️ Step 1: {S.get('gate_name','Main Gate')} मधून Entry घ्या, सरळ {building} कडे जा.", f"➡️ Step 1: {S.get('gate_name','Main Gate')} से Entry लो, सीधे {building} की तरफ जाओ."))
-            st.write(step2)
-            st.write(step3)
-            st.write(t(f"➡️ Step 4: {dir_text}", f"➡️ Step 4: {dir_text}", f"➡️ Step 4: {dir_text}"))
-            st.write(t(f"✅ Step 5: Room No. {room_no} mil jayega - Tum Pahunch Gaye! 🎉", f"✅ Step 5: Room No. {room_no} मिळेल - तुम्ही पोहोचलात! 🎉", f"✅ Step 5: Room No. {room_no} मिल जाएगा - तुम पहुंच गए! 🎉"))
-            # Progress Bar jaisa - Visual
-            st.progress(100)
-            st.caption(t("⏱️ Approx Time: 1-2 Minute from Gate | 🚶 Follow Blue Boards", "⏱️ अंदाजे वेळ: Gate पासून 1-2 मिनिट | 🚶 निळे Board फॉलो करा", "⏱️ लगभग समय: Gate से 1-2 मिनट | 🚶 नीले Board फॉलो करो"))
-            if st.button("❌ Close Navigation", key=f"close_nav_{idx}"):
-                st.session_state.open_nav = None
-                st.rerun()
+            <div style="padding:16px">
+                <div style="display:flex;gap:12px;margin-bottom:4px"><div style="font-size:22px">📍</div><div><b>{gate} - START</b><br><span style="color:#64748b;font-size:13px">{t('Entry lo, Board dekho','Entry घ्या, Board बघा','Entry लो, Board देखो')}</span></div></div>
+                <div style="margin-left:11px;border-left:3px dashed #2563eb;height:18px"></div>
+                <div style="display:flex;gap:12px;margin-bottom:4px"><div style="font-size:22px">🏢</div><div><b>{building} - ENTRY</b><br><span style="color:#64748b;font-size:13px">{t('Seedha Building ki taraf jao','सरळ Building कडे जा','सीधे Building की तरफ जाओ')}</span></div></div>
+                <div style="margin-left:11px;border-left:3px dashed #2563eb;height:18px"></div>
+                <div style="display:flex;gap:12px;margin-bottom:4px"><div style="font-size:22px">{floor_icon}</div><div><b>{row.get('floor','').upper()} - {floor_time}</b><br><span style="color:#64748b;font-size:13px">{floor_step}</span></div></div>
+                <div style="margin-left:11px;border-left:3px dashed #2563eb;height:18px"></div>
+                <div style="display:flex;gap:12px;margin-bottom:4px"><div style="font-size:22px">🚶</div><div><b>CORRIDOR</b><br><span style="color:#64748b;font-size:13px">{dir_text}</span></div></div>
+                <div style="margin-left:11px;border-left:3px dashed #2563eb;height:18px"></div>
+                <div style="display:flex;gap:12px"><div style="font-size:22px">🎉</div><div><b style="color:#16a34a">ROOM {room_no} - YOU REACHED!</b><br><span style="color:#64748b;font-size:13px">{t('Tum pahunch gaye!','तुम्ही पोहोचलात!','तुम पहुंच गए!')}</span></div></div>
+                <div style="margin-top:14px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:10px;text-align:center;font-size:13px">
+                    🚶 <b>Gate → Building → Floor → Room</b> &nbsp;|&nbsp; 📍 {building} &nbsp;|&nbsp; ⏱️ 2 Min &nbsp;|&nbsp; ✅ Easy
+                </div>
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+
+        if st.button("❌ Close Navigation", key=f"close_nav_{idx}"):
+            st.session_state.open_nav = None
+            st.rerun()
 
 st.divider()
 st.caption("WayFinder - ET-18 | Real Excel File me Saved hai - Refresh / Close ke baad bhi rahega.")
