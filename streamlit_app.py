@@ -471,7 +471,11 @@ st.write(f"**Found {len(filtered)} locations**")
 if query and len(filtered) == 0:
     st.info("Koi nahi mila. Text mita ke dobara likho.")
 
-# ---------- CARDS ----------
+# # ---------- CARDS ----------
+# Indoor Navigation ke liye - Kaunsa Card khula hai, ye yaad rakhne ke liye
+if "open_nav" not in st.session_state:
+    st.session_state.open_nav = None
+
 for idx, row in filtered.iterrows():
     if lang == "मराठी":
         dir_text = row.get('direction_marathi','') or row.get('direction','')
@@ -485,6 +489,7 @@ for idx, row in filtered.iterrows():
         map_link = S.get("map_office","")
     else:
         map_link = S.get("map_campus","")
+
     st.markdown(f"""
     <div class="card">
         <div style="display:flex;justify-content:space-between;align-items:center;">
@@ -495,7 +500,9 @@ for idx, row in filtered.iterrows():
         <div class="dir">📍 {dir_text}</div>
     </div>
     """, unsafe_allow_html=True)
-    c1, c2, c3 = st.columns(3)
+
+    # --- 4 Buttons - Easy / Hard / Maps / Indoor Navigation ---
+    c1, c2, c3, c4 = st.columns(4)
     with c1:
         if st.button("✅ Easy", key=f"easy_{idx}"):
             st.session_state.settings["easy"] = st.session_state.settings.get("easy",12) + 1
@@ -509,5 +516,55 @@ for idx, row in filtered.iterrows():
     with c3:
         if map_link:
             st.link_button("🗺️ Maps", map_link)
+    with c4:
+        # Indoor Navigation Button - Har Card ke Neeche
+        if st.button("🧭 Indoor Nav", key=f"nav_{idx}"):
+            # Agar wahi Card dobara daba toh band karo, nahi toh kholo
+            if st.session_state.open_nav == idx:
+                st.session_state.open_nav = None
+            else:
+                st.session_state.open_nav = idx
+            st.rerun()
+
+    # --- Indoor Navigation Panel - Button dabane pe khulega ---
+    if st.session_state.open_nav == idx:
+        building = str(row.get('building',''))
+        floor = str(row.get('floor','')).lower()
+        room_no = str(row.get('room no',''))
+        person = str(row.get('names',''))
+
+        # Floor ke hisab se Steps banao
+        if "ground" in floor or "0" in floor:
+            step2 = t("➡️ Step 2: Ground Floor pe hi raho, Lift / Stairs ki zaroorat nahi.", "➡️ Step 2: Ground Floor वरच रहा, Lift / जिना नको.", "➡️ Step 2: Ground Floor पर ही रहो, Lift / सीढ़ी की जरूरत नहीं.")
+            step3 = t("➡️ Step 3: Seedha chalte raho, Board dekho.", "➡️ Step 3: सरळ चालत रहा, Board बघा.", "➡️ Step 3: सीधे चलते रहो, Board देखो.")
+        elif "1st" in floor or "1" in floor:
+            step2 = t("➡️ Step 2: Stairs / Lift se 1st Floor pe jao.", "➡️ Step 2: जिना / Lift ने 1st मजल्यावर जा.", "➡️ Step 2: सीढ़ी / Lift से 1st मंजिल पर जाओ.")
+            step3 = t("➡️ Step 3: 1st Floor pe pahunch ke Corridor me aao.", "➡️ Step 3: 1st मजल्यावर पोहोचल्यावर Corridor मध्ये या.", "➡️ Step 3: 1st मंजिल पर पहुंच के Corridor में आओ.")
+        elif "2nd" in floor or "2" in floor:
+            step2 = t("➡️ Step 2: Stairs / Lift se 2nd Floor pe jao.", "➡️ Step 2: जिना / Lift ने 2nd मजल्यावर जा.", "➡️ Step 2: सीढ़ी / Lift से 2nd मंजिल पर जाओ.")
+            step3 = t("➡️ Step 3: 2nd Floor pe pahunch ke Corridor me aao.", "➡️ Step 3: 2nd मजल्यावर पोहोचल्यावर Corridor मध्ये या.", "➡️ Step 3: 2nd मंजिल पर पहुंच के Corridor में आओ.")
+        else:
+            step2 = t(f"➡️ Step 2: Stairs / Lift se {row.get('floor','')} pe jao.", f"➡️ Step 2: जिना / Lift ने {row.get('floor','')} वर जा.", f"➡️ Step 2: सीढ़ी / Lift से {row.get('floor','')} पर जाओ.")
+            step3 = t("➡️ Step 3: Floor pe pahunch ke Corridor me aao.", "➡️ Step 3: मजल्यावर पोहोचल्यावर Corridor मध्ये या.", "➡️ Step 3: मंजिल पर पहुंच के Corridor में आओ.")
+
+        with st.container():
+            st.markdown(f"""
+            <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:12px;padding:14px;margin-top:6px;margin-bottom:14px">
+            <b style="font-size:16px;color:#1e3a8a;">🧭 Indoor Navigation - {person} | Room {room_no}</b><br>
+            <span style="font-size:13px;color:#475569;">{building} | {row.get('floor','')} | From {S.get('gate_name','Main Gate')}</span>
+            </div>
+            """, unsafe_allow_html=True)
+            st.write(t(f"➡️ Step 1: {S.get('gate_name','Main Gate')} se Entry lo, Seedha {building} ki taraf jao.", f"➡️ Step 1: {S.get('gate_name','Main Gate')} मधून Entry घ्या, सरळ {building} कडे जा.", f"➡️ Step 1: {S.get('gate_name','Main Gate')} से Entry लो, सीधे {building} की तरफ जाओ."))
+            st.write(step2)
+            st.write(step3)
+            st.write(t(f"➡️ Step 4: {dir_text}", f"➡️ Step 4: {dir_text}", f"➡️ Step 4: {dir_text}"))
+            st.write(t(f"✅ Step 5: Room No. {room_no} mil jayega - Tum Pahunch Gaye! 🎉", f"✅ Step 5: Room No. {room_no} मिळेल - तुम्ही पोहोचलात! 🎉", f"✅ Step 5: Room No. {room_no} मिल जाएगा - तुम पहुंच गए! 🎉"))
+            # Progress Bar jaisa - Visual
+            st.progress(100)
+            st.caption(t("⏱️ Approx Time: 1-2 Minute from Gate | 🚶 Follow Blue Boards", "⏱️ अंदाजे वेळ: Gate पासून 1-2 मिनिट | 🚶 निळे Board फॉलो करा", "⏱️ लगभग समय: Gate से 1-2 मिनट | 🚶 नीले Board फॉलो करो"))
+            if st.button("❌ Close Navigation", key=f"close_nav_{idx}"):
+                st.session_state.open_nav = None
+                st.rerun()
+
 st.divider()
 st.caption("WayFinder - ET-18 | Real Excel File me Saved hai - Refresh / Close ke baad bhi rahega.")
